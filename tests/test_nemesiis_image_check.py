@@ -204,5 +204,21 @@ class CLI(unittest.TestCase):
         self.assertEqual(n.clean("a\x1b[31mb"), "a?[31mb")
 
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "census"))
+import classify as cl  # noqa: E402
+
+
+class CensusClassify(unittest.TestCase):
+    def test_classes(self):
+        big = 1500 * 1024 * 1024
+        self.assertEqual(cl.classify([{"size": big, "instruction": "Apply image"},
+                                      {"instruction": "ENTRYPOINT C:\\ServiceMonitor.exe w3svc"}])[0], "web")
+        self.assertEqual(cl.classify([{"size": big, "instruction": "Apply image"},
+                                      {"instruction": "ENV PYTHON_VERSION=3.15"}])[0], "no-web")
+        self.assertEqual(cl.classify([{"size": 120 * 1024 * 1024, "instruction": "Apply image"}])[0], "nano")
+        self.assertEqual(cl.classify([{"size": big}])[0], "unknown")
+        self.assertEqual(cl.classify([{"size": big, "instruction": "RUN analysis.exe"}])[0], "no-web")
+
+
 if __name__ == "__main__":
     unittest.main()

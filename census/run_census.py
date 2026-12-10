@@ -21,6 +21,8 @@ def main():
     ap.add_argument("--cache", required=True)
     ap.add_argument("--max-layer-mb", type=int, default=6000)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--classes", default="web,unknown",
+                    help="corpus classes to scan, in priority order (see classify.py)")
     args = ap.parse_args()
     done = set()
     if os.path.exists(args.out):
@@ -29,7 +31,10 @@ def main():
                 done.add(json.loads(line)["repo"])
     cache = n.LayerCache(args.cache)
     corpus = [json.loads(l) for l in open(args.corpus) if l.strip()]
-    todo = [c for c in corpus if c["repo"] not in done]
+    order = args.classes.split(",")
+    todo = [c for c in corpus if c["repo"] not in done and c.get("class", "unknown") in order]
+    # Most-pulled first within each class, so the images that matter most finish first.
+    todo.sort(key=lambda c: (order.index(c.get("class", "unknown")), -int(c.get("pulls") or 0)))
     if args.limit:
         todo = todo[:args.limit]
     log = lambda m: sys.stderr.write("    " + n.clean(m) + "\n")  # noqa: E731
