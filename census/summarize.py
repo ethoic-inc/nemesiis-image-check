@@ -33,6 +33,7 @@ def bucket(days):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("results")
+    ap.add_argument("--corpus", help="classified corpus, to count repositories the scan skipped")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     now = datetime.now(timezone.utc)
@@ -68,7 +69,7 @@ def main():
     versions = {}
     for r, x in image_rows:
         for p, v in (x.get("system_web") or {}).items():
-            if "framework64/v4.0.30319" in p and v:
+            if "/system.web/v4.0_" in p and v:
                 versions[v] = versions.get(v, 0) + 1
     gb = sum(x.get("bytes_downloaded", 0) for _, x in image_rows) / 1e9
     summary = {
@@ -87,6 +88,14 @@ def main():
         "oldest_v4_build": min(versions, key=lambda v: tuple(int(p) for p in v.split("."))) if versions else None,
         "data_downloaded_gb": round(gb, 1),
     }
+    if args.corpus:
+        classes = {}
+        for l in open(args.corpus):
+            if l.strip():
+                c = json.loads(l).get("class", "unclassified")
+                classes[c] = classes.get(c, 0) + 1
+        summary["windows_repositories_found"] = sum(classes.values())
+        summary["repositories_by_class"] = classes
     if args.json:
         print(json.dumps(summary, indent=2))
     else:
