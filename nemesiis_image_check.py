@@ -3,7 +3,7 @@
 
 Reads the System.Web.dll file version straight out of an image's layers, from a
 registry or a `docker save` archive, on any OS. It never runs the image and never
-sends traffic to the application. An open-source project from Ethoic Inc.
+sends traffic to the application. An open-source project from Ethoic Inc
 """
 
 import argparse
@@ -145,7 +145,7 @@ def judge(files, os_build, complete):
         if status == NO_FIX:
             return NO_FIX, "Windows Server 2012/2012 R2 base: Microsoft published no fix"
         if status == VULNERABLE:
-            return VULNERABLE, "System.Web.dll {} is an unsupported .NET Framework line ({})".format(vstr(ver), path)
+            return VULNERABLE, "System.Web.dll {} is a .NET Framework build Microsoft never fixed ({})".format(vstr(ver), path)
         if status == REVIEW:
             reasons.append("cannot place {} {} without a known OS build".format(path, vstr(ver)))
             worst = worst or REVIEW
@@ -339,7 +339,8 @@ class Registry(object):
                     self._authenticate(e.headers.get("WWW-Authenticate"))
                     continue
                 if e.code == 429 and self.wait_on_limit and attempt < 5:
-                    wait = int(e.headers.get("Retry-After") or 900)
+                    ra = (e.headers.get("Retry-After") or "").strip()
+                    wait = int(ra) if ra.isdigit() else 900
                     self.log("rate limited by {}; waiting {}s".format(self.host, wait))
                     time.sleep(min(wait, 3600))
                     continue
@@ -577,6 +578,9 @@ def scan_archive(path, deep=True, cache=None, log=None):
             hr = HashingReader(f)
             res = scan_layer_stream(hr, compression_of(layer.get("mediaType"), head))
             hr.drain()
+            digest = layer.get("digest", "")
+            if digest.startswith("sha256:") and "sha256:" + hr.sha.hexdigest() != digest:
+                raise CheckError("layer digest mismatch for " + clean(digest[:19]))
             res["bytes"] = 0
             return res
 
@@ -628,8 +632,12 @@ def main(argv=None):
         return 3 if e.code not in (0, None) else 0
     refs = list(args.images)
     if args.file:
-        with open(args.file) as fh:
-            refs += [l.strip() for l in fh if l.strip() and not l.lstrip().startswith("#")]
+        try:
+            with open(args.file) as fh:
+                refs += [l.strip() for l in fh if l.strip() and not l.lstrip().startswith("#")]
+        except OSError as e:
+            sys.stderr.write("cannot read --file: {}\n".format(clean(e)))
+            return 3
     if not refs and not args.archive:
         ap.print_usage(sys.stderr)
         return 3
@@ -640,12 +648,12 @@ def main(argv=None):
         try:
             results += scan_registry_image(ref, deep=args.deep, cache=cache, log=log,
                                            max_layer_bytes=args.max_layer_mb * 1024 * 1024 or None)
-        except (CheckError, ValueError, KeyError) as e:
+        except Exception as e:  # one bad image or hostile registry reply must not hide the rest
             results.append({"image": clean(ref), "verdict": ERROR, "reason": clean(e)})
     for path in args.archive:
         try:
             results += scan_archive(path, deep=True, cache=cache, log=log)
-        except (CheckError, ValueError, KeyError, OSError, tarfile.TarError) as e:
+        except Exception as e:
             results.append({"image": clean(path), "verdict": ERROR, "reason": clean(e)})
     if args.json:
         json.dump({"tool": USER_AGENT, "cve": CVE, "results": results}, sys.stdout, indent=2)
@@ -655,8 +663,10 @@ def main(argv=None):
     verdicts = {r["verdict"] for r in results}
     if args.fail_on != "never" and verdicts & {VULNERABLE, NO_FIX}:
         return 1
-    if args.fail_on == "review" and verdicts & {REVIEW, ERROR}:
+    if args.fail_on == "review" and verdicts & {REVIEW}:
         return 2
+    if args.fail_on != "never" and ERROR in verdicts:
+        return 3  # a scan that did not run must not pass a CI gate
     return 0
 
 
@@ -664,4 +674,7 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except KeyboardInterrupt:
+        sys.exit(3)
+    except Exception as e:  # never let a crash exit 1, which means "vulnerable"
+        sys.stderr.write("nemesiis-image-check: {}\n".format(clean(e)))
         sys.exit(3)

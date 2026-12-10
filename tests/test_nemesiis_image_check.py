@@ -183,6 +183,29 @@ class Archive(unittest.TestCase):
         self.assertEqual(r[0]["verdict"], n.VULNERABLE)
         self.assertEqual(r[0]["image"], "app:1")
 
+    def test_oci_layer_with_wrong_digest_is_rejected(self):
+        layer = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9999, 0)))], compress=False)
+        cfg = json.dumps({"os": "windows", "os.version": "10.0.20348.1"}).encode()
+        cfg_d = "sha256:" + "c" * 64
+        fake_d = "sha256:" + "b" * 64  # claims a digest the layer does not have
+        man = json.dumps({"config": {"digest": cfg_d}, "layers": [
+            {"digest": fake_d, "mediaType": "application/vnd.oci.image.layer.v1.tar", "size": len(layer)}]}).encode()
+        man_d = "sha256:" + "a" * 64
+        idx = json.dumps({"manifests": [{"digest": man_d}]}).encode()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "img.tar")
+            with tarfile.open(path, "w") as t:
+                for name, data in (("index.json", idx), ("blobs/sha256/" + "a" * 64, man),
+                                   ("blobs/sha256/" + "c" * 64, cfg), ("blobs/sha256/" + "b" * 64, layer)):
+                    ti = tarfile.TarInfo(name)
+                    ti.size = len(data)
+                    t.addfile(ti, io.BytesIO(data))
+            cache_dir = os.path.join(d, "cache")
+            os.mkdir(cache_dir)
+            with self.assertRaises(n.CheckError):
+                n.scan_archive(path, cache=n.LayerCache(cache_dir))
+            self.assertEqual(os.listdir(cache_dir), [])
+
 
 class Cache(unittest.TestCase):
     def test_rejects_bad_digest_paths(self):
@@ -199,6 +222,14 @@ class CLI(unittest.TestCase):
     def test_usage_error_is_3(self):
         self.assertEqual(n.main([]), 3)
         self.assertEqual(n.main(["--bogus"]), 3)
+
+    def test_error_fails_the_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, "not-an-archive.tar")
+            open(bad, "w").write("nope")
+            self.assertEqual(n.main(["--quiet", "--archive", bad]), 3)
+            self.assertEqual(n.main(["--quiet", "--archive", bad, "--fail-on", "never"]), 0)
+            self.assertEqual(n.main(["--file", os.path.join(d, "missing.txt")]), 3)
 
     def test_clean(self):
         self.assertEqual(n.clean("a\x1b[31mb"), "a?[31mb")

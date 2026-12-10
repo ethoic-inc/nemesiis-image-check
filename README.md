@@ -4,7 +4,7 @@ Check Windows container images for **NemesIIS (CVE-2026-142748)**, the code-inje
 
 Host checkers already exist. This one looks inside **images**: it reads `System.Web.dll` from the image layers in a registry or a `docker save` archive and compares its file version with Microsoft's December 2026 fixed builds. It never contacts a running server.
 
-An open-source project from Ethoic Inc.
+An open-source project from Ethoic Inc
 
 ## Quick start
 
@@ -32,6 +32,7 @@ python3 nemesiis_image_check.py --archive myapp.tar
 | `VULNERABLE` | A `System.Web.dll` copy is older than Microsoft's fix for its line and OS | 1 |
 | `NO_FIX` | Built on Windows Server 2012 / 2012 R2, which got no fix | 1 |
 | `REVIEW` | Could not prove it is patched (unread lower layers, unknown OS build, unreadable file) | 0, or 2 with `--fail-on review` |
+| `ERROR` | The scan did not finish (network, rate limit, bad reference, unreadable archive) | 3, or 0 with `--fail-on never` |
 | `PATCHED` | Every copy is at or above the fixed build | 0 |
 | `NOT_AFFECTED` | No .NET Framework ASP.NET in the image (for example ASP.NET Core or plain Server Core) | 0 |
 
@@ -79,4 +80,4 @@ Rebuild on a current base image (for example `mcr.microsoft.com/dotnet/framework
 
 ## Licence
 
-MIT. Copyright Ethoic Inc. Contact: hello@ethoic.com.
+MIT. Copyright Ethoic Inc, contact hello@ethoic.com
