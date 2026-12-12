@@ -978,8 +978,9 @@ def exit_code(results, fail_on):
         return 0
     if verdicts & {VULNERABLE, NO_FIX} or (fail_on == "outdated" and any(f["missing"] for f in frameworks)):
         return 1
-    if (fail_on == "review" and REVIEW in verdicts) or \
-            (fail_on == "outdated" and (REVIEW in verdicts or any(f["missing"] is None for f in frameworks))):
+    unassessed = any(f["missing"] is None for f in frameworks) or \
+        any(r.get("system_web") and not r.get("framework") for r in results)
+    if (fail_on == "review" and REVIEW in verdicts) or (fail_on == "outdated" and (REVIEW in verdicts or unassessed)):
         return 2
     return 3 if ERROR in verdicts else 0  # a scan that did not run must not pass a CI gate
 

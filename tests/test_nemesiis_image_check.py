@@ -355,6 +355,7 @@ class Advisories(unittest.TestCase):
         self.assertEqual(code(n.PATCHED, None, "outdated"), 2)
         self.assertEqual(code(n.REVIEW, [], "outdated"), 2)
         self.assertEqual(code(n.PATCHED, [], "outdated"), 0)
+        self.assertEqual(n.exit_code([{"verdict": n.PATCHED, "system_web": {FW64: "4.8.9366.0"}}], "outdated"), 2)
         self.assertEqual(code(n.VULNERABLE, ["CVE-2027-1"], "never"), 0)
 
 
