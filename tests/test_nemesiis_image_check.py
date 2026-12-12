@@ -103,6 +103,9 @@ class Judge(unittest.TestCase):
     def test_never_patched_when_lower_layers_unread(self):
         self.assertEqual(n.judge({FW64: (4, 8, 9366, 0)}, 20348, False)[0], n.REVIEW)
         self.assertEqual(n.judge({}, 20348, False)[0], n.REVIEW)
+        v2 = {p: (2, 0, 50727, 9192) for p, major in n.TARGETS.items() if major == 2}
+        self.assertEqual(n.judge(dict(v2, **{FW64: (4, 8, 9366, 0)}), 20348, False)[0], n.PATCHED)
+        self.assertEqual(n.judge({FW64: (4, 8, 9366, 0), V2_64: (2, 0, 50727, 9192)}, 20348, False)[0], n.REVIEW)
 
     def test_absent_and_no_fix(self):
         self.assertEqual(n.judge({}, 20348, True)[0], n.NOT_AFFECTED)
@@ -173,8 +176,8 @@ class Evaluate(unittest.TestCase):
 
     def test_top_layer_wins_and_stops_early(self):
         old = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9000, 0)))])
-        new = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9366, 0))),
-                                 ("Files/" + V2_64, fake_dll((2, 0, 50727, 9192)))])
+        new = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9366, 0)))] +
+                          [("Files/" + p, fake_dll((2, 0, 50727, 9192))) for p, v in n.TARGETS.items() if v == 2])
         app = layer_bytes(files=[("Files/inetpub/wwwroot/default.aspx", b"x")])
         r, seen = self.run_eval([old, new, app])
         self.assertEqual(r["verdict"], n.PATCHED)
@@ -188,6 +191,14 @@ class Evaluate(unittest.TestCase):
         self.assertEqual((r["verdict"], r["complete"], seen), (n.PATCHED, True, [1, 0]))
         old35 = layer_bytes(files=[("Files/" + V2_64, fake_dll((2, 0, 50727, 9000)))])
         self.assertEqual(self.run_eval([old35, new])[0]["verdict"], n.VULNERABLE)
+
+    def test_one_patched_35_copy_does_not_hide_an_old_one_below(self):
+        base = layer_bytes(files=[("Files/Windows/Microsoft.NET/Framework/v2.0.50727/System.Web.dll",
+                                   fake_dll((2, 0, 50727, 8000)))])
+        middle = layer_bytes(files=[("Files/" + V2_64, fake_dll((2, 0, 50727, 9192)))])
+        top = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9366, 0)))])
+        r, seen = self.run_eval([base, middle, top])
+        self.assertEqual((r["verdict"], seen), (n.VULNERABLE, [2, 1, 0]))
 
     def test_vulnerable_stops_early(self):
         base = layer_bytes(files=[("Files/inetpub/x", b"x")])
@@ -416,6 +427,33 @@ class Login(unittest.TestCase):
         req = urllib.request.Request("https://reg.example/x", headers={"Authorization": "Bearer T"})
         new = n._SafeRedirect().redirect_request(req, None, 307, "", {}, "https://cdn.example/x")
         self.assertIsNone(new.get_header("Authorization"))
+
+    def test_a_redirect_target_cannot_ask_for_the_login(self):
+        class Redirected(FakeRegistry):
+            def open(self, req, timeout=None):
+                self.seen.append((req.full_url, req.get_header("Authorization"), req.data))
+                raise urllib.error.HTTPError("https://cdn.example/blob", 401, "no",
+                                             {"WWW-Authenticate": 'Bearer realm="https://attacker.example/t"'}, None)
+        fake = Redirected("")
+        with mock.patch.object(n, "_OPENER", fake):
+            reg = n.Registry("reg.example", "app", credentials=lambda host: ("u", "p", None))
+            with self.assertRaisesRegex(n.CheckError, "redirect"):
+                reg.get("blobs/x")
+        self.assertEqual([url for url, _, _ in fake.seen], ["https://reg.example/v2/app/blobs/x"])
+        req = urllib.request.Request("https://reg.example:5000/x", headers={"Authorization": "Bearer T"})
+        new = n._SafeRedirect().redirect_request(req, None, 307, "", {}, "https://reg.example:6000/x")
+        self.assertIsNone(new.get_header("Authorization"))
+
+    def test_layer_downloads_are_bounded_and_verified(self):
+        reg = mock.Mock()
+        data = layer_bytes(files=[("Files/x", b"x")])
+        good = {"digest": "sha256:" + hashlib.sha256(data).hexdigest(), "size": len(data), "mediaType": "tar+gzip"}
+        for bad in (dict(good, size=10), dict(good, digest="sha512:00"), dict(good, digest="sha256:00")):
+            reg.open_blob.return_value = io.BytesIO(data)
+            with self.assertRaises(n.CheckError):
+                n.read_registry_layer(reg, bad)
+        reg.open_blob.return_value = io.BytesIO(data)
+        self.assertEqual(n.read_registry_layer(reg, good)["bytes"], len(data))
 
     def test_docker_config(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"DOCKER_CONFIG": d}):

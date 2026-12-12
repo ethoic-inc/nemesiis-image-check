@@ -64,6 +64,7 @@ CLR_DLL = re.compile(r"^windows/microsoft\.net/framework(?:64)?/v4\.0\.30319/[^/
 SERVER_BUILDS = {"2016": 14393, "2019": 17763, "2022": 20348, "2025": 26100}
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 MSRC_CVRF = "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/"
+MAX_LAYER = 20 * 1024 ** 3  # a layer whose manifest gives no size
 MAX_CVRF = 128 * 1024 * 1024
 ADVISORY_COLUMNS = (("4.7", 14393), ("4.7", 17763), ("4.8", 14393), ("4.8", 17763),
                     ("4.8", 20348), ("4.8.1", 20348), ("4.8.1", 26100))
@@ -163,11 +164,12 @@ def fixed_for(major, version, os_build):
     return None, REVIEW
 
 
-def judge(files, os_build, complete):
+def judge(files, os_build, complete, resolved=None):
     """Verdict for one image platform.
 
     files: {target_path: version tuple or None (unreadable)} for copies present in the image.
     complete: True when every layer was read, so absent files are really absent.
+    resolved: targets settled by the layers read (a copy or a deletion); defaults to the files.
     """
     if not files:
         return (NOT_AFFECTED, "no System.Web.dll in the image (.NET Framework not installed)") if complete \
@@ -194,8 +196,8 @@ def judge(files, os_build, complete):
             return VULNERABLE, "System.Web.dll {} is older than fixed {} ({})".format(vstr(ver), vstr(fix), path)
     if worst:
         return REVIEW, "; ".join(reasons)
-    has_v2 = any(TARGETS[p] == 2 for p in files)
-    if not complete and not has_v2:
+    seen = files if resolved is None else resolved
+    if not complete and not all(t in seen for t, major in TARGETS.items() if major == 2):
         return REVIEW, "v4 System.Web.dll is patched; .NET 3.5 copies in lower layers were not read"
     return PATCHED, "every System.Web.dll copy is at or above the fixed build"
 
@@ -292,8 +294,8 @@ def framework_status(build, os_build, table, through):
 # ---------------------------------------------------------------- layer reading
 
 class HashingReader(object):
-    def __init__(self, raw):
-        self.raw = raw
+    def __init__(self, raw, limit=None):
+        self.raw, self.limit = raw, limit
         self.sha = hashlib.sha256()
         self.count = 0
 
@@ -301,6 +303,8 @@ class HashingReader(object):
         data = self.raw.read(n if n is not None and n >= 0 else CHUNK)
         self.sha.update(data)
         self.count += len(data)
+        if self.limit and self.count > self.limit:
+            raise CheckError("layer is larger than the manifest declares")
         return data
 
     def drain(self):
@@ -421,6 +425,11 @@ def compression_of(media_type, head=b""):
 
 # ---------------------------------------------------------------- registry client
 
+def _origin(url):
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+
+
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
     """https only, and never forward credentials to another host (blob CDNs)."""
 
@@ -428,7 +437,7 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         if urllib.parse.urlsplit(newurl).scheme != "https":
             raise CheckError("refusing non-https redirect")
         new = urllib.request.HTTPRedirectHandler.redirect_request(self, req, fp, code, msg, headers, newurl)
-        if new is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+        if new is not None and _origin(newurl) != _origin(req.full_url):
             for h in list(new.headers):
                 if h.lower() == "authorization":
                     del new.headers[h]
@@ -589,6 +598,9 @@ class Registry(object):
                     self.ratelimit_remaining = rl
                 return resp
             except urllib.error.HTTPError as e:
+                if e.code == 401 and _origin(e.filename) != _origin(url):
+                    # A redirect target's challenge must never draw the registry's credentials.
+                    raise CheckError("a redirect target refused the download")
                 if e.code == 401 and not authenticated:
                     authenticated = True
                     self._authenticate(e.headers.get("WWW-Authenticate"))
@@ -665,16 +677,23 @@ class LayerCache(object):
             os.replace(tmp, f)
 
 
+def check_digest(digest, data, what):
+    if digest != "sha256:" + hashlib.sha256(data).hexdigest():
+        raise CheckError(what + " digest mismatch")
+
+
 def read_registry_layer(reg, layer):
+    digest = str(layer.get("digest", ""))
+    if not digest.startswith("sha256:"):
+        raise CheckError("layer has no sha256 digest")
     resp = reg.open_blob(layer)
     try:
-        hr = HashingReader(resp)
+        hr = HashingReader(resp, limit=int(layer.get("size") or 0) or MAX_LAYER)
         result = scan_layer_stream(hr, compression_of(layer.get("mediaType")))
         hr.drain()
     finally:
         resp.close()
-    digest = layer.get("digest", "")
-    if digest.startswith("sha256:") and "sha256:" + hr.sha.hexdigest() != digest:
+    if "sha256:" + hr.sha.hexdigest() != digest:
         raise CheckError("layer digest mismatch for " + digest[:19])
     result["bytes"] = hr.count
     return result
@@ -739,10 +758,10 @@ def evaluate(layers, read_layer, config, deep, cache, log, max_layer_bytes=None)
                 files[path] = tuple(int(x) for x in ver.split(".")) if ver else None
         has_v4 = any(TARGETS[p] == 4 for p in files)
         # Stop early only on a settled answer; otherwise a lower layer could still change it.
-        if not deep and has_v4 and idx > 0 and judge(files, os_build, False)[0] != REVIEW:
+        if not deep and has_v4 and idx > 0 and judge(files, os_build, False, resolved)[0] != REVIEW:
             complete = False
             break
-    verdict, reason = judge(files, os_build, complete)
+    verdict, reason = judge(files, os_build, complete, resolved)
     return {
         "verdict": verdict,
         "reason": reason,
@@ -765,6 +784,8 @@ def scan_registry_image(ref, deep=False, cache=None, log=None, wait_on_limit=Fal
     reg = Registry(host, repo, timeout=timeout, wait_on_limit=wait_on_limit, log=log,
                    credentials=credentials)
     top, ctype, raw = reg.json("manifests/" + reference, MANIFEST_TYPES)
+    if ":" in reference:
+        check_digest(reference, raw, "manifest")
     results = []
     entries = []
     if "manifests" in top:
@@ -778,6 +799,7 @@ def scan_registry_image(ref, deep=False, cache=None, log=None, wait_on_limit=Fal
         manifests = []
         for m in entries:
             man, _, mraw = reg.json("manifests/" + m["digest"], MANIFEST_TYPES)
+            check_digest(m["digest"], mraw, "manifest")
             manifests.append((m["digest"], man))
     else:
         manifests = [("sha256:" + hashlib.sha256(raw).hexdigest(), top)]
@@ -785,8 +807,7 @@ def scan_registry_image(ref, deep=False, cache=None, log=None, wait_on_limit=Fal
         cfg_desc = man.get("config") or {}
         with reg.get("blobs/" + cfg_desc.get("digest", "")) as r:
             cdata = r.read(MAX_JSON + 1)
-        if "sha256:" + hashlib.sha256(cdata).hexdigest() != cfg_desc.get("digest"):
-            raise CheckError("config digest mismatch")
+        check_digest(cfg_desc.get("digest"), cdata, "config")
         config = json.loads(cdata)
         base = {"image": ref, "digest": digest, "platform": "{}/{}".format(config.get("os", "?"), config.get("os.version", "?"))}
         if config.get("os") != "windows":
@@ -847,7 +868,7 @@ def scan_archive(path, deep=True, cache=None, log=None):
             res = scan_layer_stream(hr, compression_of(layer.get("mediaType"), head))
             hr.drain()
             digest = layer.get("digest", "")
-            if digest.startswith("sha256:") and "sha256:" + hr.sha.hexdigest() != digest:
+            if digest and "sha256:" + hr.sha.hexdigest() != digest:
                 raise CheckError("layer digest mismatch for " + clean(digest[:19]))
             res["bytes"] = 0
             return res
