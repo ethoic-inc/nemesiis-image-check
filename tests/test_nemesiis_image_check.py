@@ -103,8 +103,10 @@ class Judge(unittest.TestCase):
     def test_never_patched_when_lower_layers_unread(self):
         self.assertEqual(n.judge({FW64: (4, 8, 9366, 0)}, 20348, False)[0], n.REVIEW)
         self.assertEqual(n.judge({}, 20348, False)[0], n.REVIEW)
-        v2 = {p: (2, 0, 50727, 9192) for p, major in n.TARGETS.items() if major == 2}
-        self.assertEqual(n.judge(dict(v2, **{FW64: (4, 8, 9366, 0)}), 20348, False)[0], n.PATCHED)
+        every = {p: (2, 0, 50727, 9192) if major == 2 else (4, 8, 9366, 0) for p, major in n.TARGETS.items()}
+        self.assertEqual(n.judge(every, 20348, False)[0], n.PATCHED)
+        del every[GAC64]
+        self.assertEqual(n.judge(every, 20348, False)[0], n.REVIEW)
         self.assertEqual(n.judge({FW64: (4, 8, 9366, 0), V2_64: (2, 0, 50727, 9192)}, 20348, False)[0], n.REVIEW)
 
     def test_absent_and_no_fix(self):
@@ -176,8 +178,8 @@ class Evaluate(unittest.TestCase):
 
     def test_top_layer_wins_and_stops_early(self):
         old = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9000, 0)))])
-        new = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9366, 0)))] +
-                          [("Files/" + p, fake_dll((2, 0, 50727, 9192))) for p, v in n.TARGETS.items() if v == 2])
+        new = layer_bytes(files=[("Files/" + p, fake_dll((2, 0, 50727, 9192) if v == 2 else (4, 8, 9366, 0)))
+                                 for p, v in n.TARGETS.items()])
         app = layer_bytes(files=[("Files/inetpub/wwwroot/default.aspx", b"x")])
         r, seen = self.run_eval([old, new, app])
         self.assertEqual(r["verdict"], n.PATCHED)
@@ -196,6 +198,14 @@ class Evaluate(unittest.TestCase):
         base = layer_bytes(files=[("Files/Windows/Microsoft.NET/Framework/v2.0.50727/System.Web.dll",
                                    fake_dll((2, 0, 50727, 8000)))])
         middle = layer_bytes(files=[("Files/" + V2_64, fake_dll((2, 0, 50727, 9192)))])
+        top = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9366, 0)))])
+        r, seen = self.run_eval([base, middle, top])
+        self.assertEqual((r["verdict"], seen), (n.VULNERABLE, [2, 1, 0]))
+
+    def test_one_patched_v4_copy_does_not_hide_an_old_one_below(self):
+        base = layer_bytes(files=[("Files/" + n.GAC4.format("32"), fake_dll((4, 8, 9000, 0)))])
+        middle = layer_bytes(files=[("Files/" + p, fake_dll((2, 0, 50727, 9192)))
+                                    for p, v in n.TARGETS.items() if v == 2])
         top = layer_bytes(files=[("Files/" + FW64, fake_dll((4, 8, 9366, 0)))])
         r, seen = self.run_eval([base, middle, top])
         self.assertEqual((r["verdict"], seen), (n.VULNERABLE, [2, 1, 0]))

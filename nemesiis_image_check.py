@@ -197,8 +197,8 @@ def judge(files, os_build, complete, resolved=None):
     if worst:
         return REVIEW, "; ".join(reasons)
     seen = files if resolved is None else resolved
-    if not complete and not all(t in seen for t, major in TARGETS.items() if major == 2):
-        return REVIEW, "v4 System.Web.dll is patched; .NET 3.5 copies in lower layers were not read"
+    if not complete and not all(t in seen for t in TARGETS):
+        return REVIEW, "the System.Web.dll copies seen are patched; lower layers that may hold others were not read"
     return PATCHED, "every System.Web.dll copy is at or above the fixed build"
 
 

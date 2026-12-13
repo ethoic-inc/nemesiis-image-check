@@ -36,7 +36,7 @@ python3 nemesiis_image_check.py --archive myapp.tar
 | `PATCHED` | Every copy is at or above the fixed build | 0 |
 | `NOT_AFFECTED` | No .NET Framework ASP.NET in the image (for example ASP.NET Core or plain Server Core) | 0 |
 
-The tool reads layers top-down and stops as soon as the verdict is settled. A vulnerable image is usually settled within a few hundred MB. Calling an image patched means ruling out an older .NET 3.5 copy lower down, so it may keep reading into the base layers (1-2 GB for a Windows base); `--cache` makes that a one-time cost per base image. `--deep` reads every layer regardless. A layer over `--max-layer-mb` gives `REVIEW` if a patched .NET 4.x was already found above it, otherwise `ERROR`.
+The tool reads layers top-down and stops as soon as the verdict is settled. A vulnerable image is usually settled within a few hundred MB. Calling an image patched means ruling out an older .NET 3.5 copy lower down, so it may keep reading into the base layers (1-2 GB for a Windows base); `--cache` makes that a one-time cost per base image. `--deep` reads every layer regardless. A layer over `--max-layer-mb` gives `REVIEW` if a patched .NET 4.x was already found above it (not with `--deep`), otherwise `ERROR`.
 
 Fixed builds, from Microsoft's December 2026 security update data:
 

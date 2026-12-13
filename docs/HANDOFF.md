@@ -1,7 +1,7 @@
 # Handoff
 
 ## State (2026-12-12)
-- v0.1.0 is the latest release. `main` adds (not yet released, version 0.2.0): registry login (Docker config, credential helpers, `--username`/`--password-stdin`), zstd layers (Python 3.14+ or the `zstd` program), PATCHED without `--deep` (reads lower layers until settled), other .NET Framework 4.x CVEs (`--fail-on outdated`, `--latest`), CI on Python 3.8 to 3.14. 46 unit tests. An independent review found a credential leak through redirects and an early PATCHED with an unread .NET 3.5 copy; both are fixed.
+- v0.1.0 is the latest release. `main` adds (not yet released, version 0.2.0): registry login (Docker config, credential helpers, `--username`/`--password-stdin`), zstd layers (Python 3.14+ or the `zstd` program), PATCHED without `--deep` (reads lower layers until settled), other .NET Framework 4.x CVEs (`--fail-on outdated`, `--latest`), CI on Python 3.8 to 3.14. 47 unit tests. An independent review found a credential leak through redirects and early PATCHED verdicts with an unread older copy; both are fixed.
 - Login was tested against a local HTTPS registry (Basic and Bearer), not against a real cloud registry.
 - Tested on real images:
   - `aspnet:4.8.1-20261208-windowsservercore-ltsc2022` and `4.8-20261208-windowsservercore-ltsc2019` read PATCHED.
