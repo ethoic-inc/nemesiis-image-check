@@ -13,10 +13,13 @@ inputs:
     description: Path to a `docker save` or OCI layout archive to check instead of a registry image.
     default: ""
   fail-on:
-    description: "Fail the step on `vulnerable` (default), on `review` too, or `never`."
+    description: "Fail the step on `vulnerable` (default), on `review` too, on any other listed .NET Framework CVE as well (`outdated`), or `never`."
     default: vulnerable
   deep:
-    description: "Read every layer so .NET 3.5 copies in the base layers are checked too (slower: Windows base layers are 1-2 GB)."
+    description: "Read every layer, even once the verdict is settled."
+    default: "false"
+  latest:
+    description: "Also load CVE data Microsoft published after this release."
     default: "false"
 
 runs:
@@ -29,9 +32,11 @@ runs:
         INPUT_ARCHIVE: ${{ inputs.archive }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_DEEP: ${{ inputs.deep }}
+        INPUT_LATEST: ${{ inputs.latest }}
       run: |
         args=(--fail-on "$INPUT_FAIL_ON")
         if [ "$INPUT_DEEP" = "true" ]; then args+=(--deep); fi
+        if [ "$INPUT_LATEST" = "true" ]; then args+=(--latest); fi
         if [ -n "$INPUT_ARCHIVE" ]; then args+=(--archive "$INPUT_ARCHIVE"); fi
         read -r -a imgs <<< "$(echo "$INPUT_IMAGES" | tr '\n' ' ')"
         python3 "$GITHUB_ACTION_PATH/nemesiis_image_check.py" "${args[@]}" -- "${imgs[@]}"
