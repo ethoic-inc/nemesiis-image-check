@@ -21,3 +21,6 @@ A zero-dependency Python CLI that checks Windows container images for NemesIIS (
 - Start of session: read this file and `docs/HANDOFF.md`. Branches `claude/<topic>` or `codex/<topic>`, merged by PR.
 - **Contact:** hello@ethoic.com. No personal email addresses anywhere.
 - **Ownership:** Ethoic Inc is the copyright holder (see `LICENSE`); attribution is "An open-source project from Ethoic Inc", never "Ethoic Inc." with a period. No IP-paperwork details in this repo.
+
+## Release (autonomous release rule)
+Merging to main deploys: no. No deploying workflow, Pages project or other hookup (checked 2026-12-13); Action users pin a tag (`@v0`).
