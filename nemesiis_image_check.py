@@ -383,6 +383,7 @@ def scan_layer_stream(fileobj, compression):
         with decompressed(fileobj, compression) as stream:
             tar = tarfile.open(fileobj=stream, mode=mode, tarinfo=_TarInfo)
             for m in tar:
+                tar.members = []  # tarfile keeps every header it has read; a hostile layer can hold millions
                 n = norm(m.name)
                 base = n.rsplit("/", 1)[-1]
                 if base.startswith(".wh."):
