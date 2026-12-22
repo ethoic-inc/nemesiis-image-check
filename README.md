@@ -18,7 +18,7 @@ VULNERABLE    mcr.microsoft.com/dotnet/framework/aspnet:4.8.1-20261013-windowsse
               IIS: installed
 ```
 
-No install, no Docker daemon, no dependencies: Python 3.8+ only. Public images need no login.
+No install, no Docker daemon, no dependencies: Python 3.8+ only.
 
 ```bash
 docker save myapp:latest -o myapp.tar
@@ -36,7 +36,7 @@ python3 nemesiis_image_check.py --archive myapp.tar
 | `PATCHED` | Every copy is at or above the fixed build | 0 |
 | `NOT_AFFECTED` | No .NET Framework ASP.NET in the image (for example ASP.NET Core or plain Server Core) | 0 |
 
-The tool reads layers top-down and stops at the first layer that holds .NET 4.x `System.Web.dll`, which keeps scans to a few hundred MB. A .NET 3.5 copy in a lower layer can then go unread, so a clean result is `REVIEW` until you add `--deep` (reads every layer, 1-2 GB for a Windows base).
+The tool reads layers top-down and stops as soon as the verdict is settled. A vulnerable image is usually settled within a few hundred MB. Calling an image patched means ruling out an older .NET 3.5 copy lower down, so it may keep reading into the base layers (1-2 GB for a Windows base); `--cache` makes that a one-time cost per base image. `--deep` reads every layer regardless. A layer over `--max-layer-mb` gives `REVIEW` if a patched .NET 4.x was already found above it (not with `--deep`), otherwise `ERROR`.
 
 Fixed builds, from Microsoft's December 2026 security update data:
 
@@ -49,12 +49,37 @@ Fixed builds, from Microsoft's December 2026 security update data:
 
 Older 4.x lines are out of support and reported `VULNERABLE`.
 
+## Other .NET Framework CVEs
+
+The verdict above is about NemesIIS only. The output also lists other .NET Framework CVEs that the image's 4.x patch level lacks:
+
+```
+              .NET Framework 4.8.9363.0: also lacks fixes for 1 other CVE(s): CVE-2026-...
+```
+
+`--fail-on outdated` fails the build on any of them. The built-in table covers Microsoft's 2026 security data through December; `--latest` also loads the months published since, from `api.msrc.microsoft.com`.
+
+Limits: the level is the newest DLL build in the `v4.0.30319` framework directory, compared with Microsoft's fixed build for that line. It covers 4.7 and later on Windows Server images, not .NET 3.5 or client Windows. Those read "not assessed", which `--fail-on outdated` treats as `REVIEW` when the image has ASP.NET.
+
+## Private registries
+
+Log in with `docker login` (or your cloud's credential helper) and scan as usual: the tool reads the same Docker config. Docker itself is not required:
+
+```bash
+echo "$TOKEN" | python3 nemesiis_image_check.py --username USER --password-stdin myregistry.example.com/shop/web:latest
+```
+
+Credentials are sent only to that registry and its https token server.
+
+zstd-compressed layers need Python 3.14+ or the `zstd` program on the `PATH`.
+
 ## Options
 
 ```
 nemesiis-image-check [images ...] [--archive PATH] [--file LIST]
                      [--deep] [--cache DIR] [--max-layer-mb N]
-                     [--json] [--fail-on vulnerable|review|never] [--quiet]
+                     [--username USER --password-stdin] [--latest]
+                     [--json] [--fail-on vulnerable|outdated|review|never] [--quiet]
 ```
 
 `--cache DIR` keeps per-layer results so shared base layers are read once. `--file` takes one image per line.
@@ -68,11 +93,12 @@ nemesiis-image-check [images ...] [--archive PATH] [--file LIST]
     fail-on: vulnerable
 ```
 
+For a private registry, run your usual login step (for example `docker/login-action`) first.
+
 ## What it does not do
 
 - It does not decide whether your app uses runtime compilation. Microsoft says affected apps are those that allow it; a precompiled app may still be exposed through other pages. Patch either way.
-- It does not log in to private registries yet. Use `docker save` and `--archive`.
-- It does not read zstd-compressed layers.
+- It does not check your application's own code, NuGet packages or IIS configuration.
 
 ## Fix
 
