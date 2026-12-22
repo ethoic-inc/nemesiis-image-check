@@ -118,6 +118,18 @@ class Judge(unittest.TestCase):
 
 
 class LayerScan(unittest.TestCase):
+    def test_odd_path_spellings_are_found(self):
+        for name in ("Files//" + V2_64, "./Files/./" + V2_64, "/Files/x/../" + V2_64):
+            r = n.scan_layer_stream(io.BytesIO(layer_bytes(files=[(name, fake_dll((2, 0, 50727, 1)))])), "gzip")
+            self.assertEqual(r["files"], {V2_64: "2.0.50727.1"}, name)
+
+    def test_huge_tar_header_is_refused_before_it_is_read(self):
+        for kind in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK):
+            ti = tarfile.TarInfo("x")
+            ti.type, ti.size = kind, 4 * 1024 ** 3
+            with self.assertRaisesRegex(n.CheckError, "oversized tar header"):
+                n.scan_layer_stream(io.BytesIO(gzip.compress(ti.tobuf(tarfile.GNU_FORMAT))), "gzip")
+
     def test_finds_files_hardlinks_whiteouts_and_iis(self):
         data = layer_bytes(
             files=[("Files/Windows/WinSxS/amd64_system.web_x/System.Web.dll", fake_dll((4, 8, 9366, 0))),
@@ -234,6 +246,16 @@ class Evaluate(unittest.TestCase):
         top = layer_bytes(whiteouts=["Files/Windows/Microsoft.NET/Framework64/v4.0.30319/.wh.System.Web.dll"])
         r, _ = self.run_eval([base, top], deep=True)
         self.assertEqual(r["verdict"], n.NOT_AFFECTED)
+
+    def test_whiteout_never_hides_a_file_in_its_own_layer(self):
+        good = layer_bytes(files=[("Files/" + p, fake_dll((4, 8, 9366, 0))) for p, v in n.TARGETS.items() if v == 4])
+        for wo in (".wh..wh..opq", ".wh.System.Web.dll"):
+            top = layer_bytes(files=[("Files/" + V2_64, fake_dll((2, 0, 50727, 1)))],
+                              whiteouts=["Files/Windows/Microsoft.NET/Framework64/v2.0.50727/" + wo])
+            for deep in (True, False):
+                r, _ = self.run_eval([layer_bytes(), good, top], deep=deep)
+                self.assertIn(V2_64, r["system_web"])
+                self.assertNotEqual(r["verdict"], n.PATCHED)
 
     def test_iis_from_history(self):
         cfg = {"os": "windows", "os.version": "10.0.20348.1",

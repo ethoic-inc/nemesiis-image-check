@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import shutil
 import struct
@@ -104,6 +105,7 @@ MANIFEST_TYPES = ", ".join([
 FOREIGN_HOSTS = ("mcr.microsoft.com", "go.microsoft.com")
 MAX_JSON = 8 * 1024 * 1024
 MAX_DLL = 64 * 1024 * 1024
+MAX_TAR_HEADER = 1024 * 1024
 CHUNK = 1024 * 1024
 
 VULNERABLE, PATCHED, NOT_AFFECTED, NO_FIX, REVIEW, ERROR = (
@@ -313,9 +315,7 @@ class HashingReader(object):
 
 
 def norm(name):
-    n = name.replace("\\", "/").lstrip("./").lower()
-    while n.startswith("/"):
-        n = n[1:]
+    n = posixpath.normpath("/" + name.replace("\\", "/")).lstrip("/").lower()
     if n.startswith("files/"):
         n = n[6:]
     return n
@@ -357,6 +357,16 @@ def decompressed(fileobj, compression):
             proc.stdout.close()
 
 
+class _TarInfo(tarfile.TarInfo):
+    """tarfile reads long-name and pax headers whole into memory, so refuse ones no real layer has."""
+
+    def _proc_member(self, tar):
+        if self.size > MAX_TAR_HEADER and self.type in (tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK,
+                                                        tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE):
+            raise CheckError("unreadable layer: oversized tar header")
+        return super()._proc_member(tar)
+
+
 def scan_layer_stream(fileobj, compression):
     """Read one layer tar stream.
 
@@ -371,7 +381,7 @@ def scan_layer_stream(fileobj, compression):
     w3wp = False
     try:
         with decompressed(fileobj, compression) as stream:
-            tar = tarfile.open(fileobj=stream, mode=mode)
+            tar = tarfile.open(fileobj=stream, mode=mode, tarinfo=_TarInfo)
             for m in tar:
                 n = norm(m.name)
                 base = n.rsplit("/", 1)[-1]
@@ -748,14 +758,15 @@ def evaluate(layers, read_layer, config, deep, cache, log, max_layer_bytes=None)
         w3wp = w3wp or result.get("w3wp", False)
         if result.get("clr"):
             clr = max(clr or (0,), tuple(int(x) for x in result["clr"].split(".")))
-        for wo in result.get("whiteouts", []):
-            for t in TARGETS:
-                if t not in resolved and (t == wo or (wo.endswith("/") and t.startswith(wo))):
-                    resolved.add(t)
+        # A whiteout hides lower layers only, never a file in its own layer: files first.
         for path, ver in result.get("files", {}).items():
             if path not in resolved:
                 resolved.add(path)
                 files[path] = tuple(int(x) for x in ver.split(".")) if ver else None
+        for wo in result.get("whiteouts", []):
+            for t in TARGETS:
+                if t not in resolved and (t == wo or (wo.endswith("/") and t.startswith(wo))):
+                    resolved.add(t)
         has_v4 = any(TARGETS[p] == 4 for p in files)
         # Stop early only on a settled answer; otherwise a lower layer could still change it.
         if not deep and has_v4 and idx > 0 and judge(files, os_build, False, resolved)[0] != REVIEW:
@@ -956,6 +967,9 @@ def main(argv=None):
             sys.stderr.write("use --username with --password-stdin, for images from one registry\n")
             return 3
         login = (args.username, sys.stdin.readline().rstrip("\r\n"), None)
+        if not login[1]:
+            sys.stderr.write("--password-stdin: no password on stdin\n")
+            return 3
 
         def credentials(host):
             return login
