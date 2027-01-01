@@ -24,3 +24,7 @@ A zero-dependency Python CLI that checks Windows container images for NemesIIS (
 
 ## Release (autonomous release rule)
 Merging to main deploys: no. No deploying workflow, Pages project or other hookup (checked 2026-12-13); Action users pin a tag (`@v0`).
+- **Before:** record `git rev-parse origin/main`.
+- **Deploy:** merge-only on `main` (public Action/CLI releases publish only on explicit version tags).
+- **Health check:** `python3 -m unittest discover -s tests` exits 0.
+- **Rollback:** open and merge a revert PR on `main`.
